@@ -37,7 +37,7 @@ def build(original):
         if rom[offset:offset+len(value)] != value:
             raise ValueError(f'Unsupported ROM bytes at {offset:#x}')
     # Fixed-bank trampoline area and spare CHR must really be unused.
-    if any(rom[0x7ff38:0x7ff4c]):
+    if any(rom[0x7ff38:0x7ff4c]) or any(rom[0x7ff8a:0x7ff9a]):
         raise ValueError('IRQ trampoline location is occupied')
     for p in range(1,16):
         start=0x80010+(0xc0+2*p)*0x400
@@ -89,6 +89,13 @@ def build(original):
     trampoline=bytes.fromhex('ad3f050a09c08d205109018d2151c61b4cacc4')
     rom[0x7ff38:0x7ff38+len(trampoline)]=trampoline  # CPU $FF28
     rom[0x7c25c:0x7c25f]=bytes.fromhex('4c28ff')
+    # The original intro can leave CHR state cached across frames. Ensure the
+    # picture's CHR banks are restored in NMI before the text IRQ switches them.
+    # Outside intro mode ($F8 == 5), preserve the original $1B condition.
+    if rom[0x7c09f:0x7c0a6] != bytes.fromhex('a51bf0032045ff'):
+        raise ValueError('Unsupported NMI bank restore routine')
+    rom[0x7c09f:0x7c0a6] = bytes.fromhex('4c7affeaeaeaea')
+    rom[0x7ff8a:0x7ff9a] = bytes.fromhex('a51bd006a5f8c905d0032045ff4c96c0')
     return bytes(rom)
 
 def main():
