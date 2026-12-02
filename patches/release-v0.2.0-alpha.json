@@ -1,0 +1,23 @@
+{
+  "release": "v0.2.0-alpha",
+  "coverage": "intro-only",
+  "upstream": "Mega Man 3 Improvement 3.1 (USA)",
+  "source": {
+    "name": "Mega Man 3 (USA).nes",
+    "size": 393232,
+    "sha256": "eddbe571cf0a201ba9d090fbace9843c9c9dd4053051649f2575b088752f4675",
+    "file_crc32": "452D8089",
+    "payload_crc32": "603AAA57"
+  },
+  "target": {
+    "size": 786448,
+    "sha256": "1f4cc46e657929c5b6ef4ec76aff858e87820296e837820b2b273f0e2075f108",
+    "file_crc32": "35E2A8EC"
+  },
+  "patch": {
+    "name": "MegaMan3-Improvement3.1-zhCN-v0.2.0-alpha.ips",
+    "size": 612866,
+    "sha256": "63f5d9fa344b37ef0d0a552689d7049be78109820491ec7b946156dd601230ce"
+  },
+  "validation": "Combined IPS applied to clean USA ROM is byte-identical to the previously verified sequential build."
+}

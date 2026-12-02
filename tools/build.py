@@ -43,8 +43,8 @@ def apply_ips(original, patch):
     return bytes(result)
 
 def ips_diff(before, after):
-    if len(before) != len(after):
-        raise ValueError('This patch must not resize the ROM')
+    source_size = len(before)
+    before = before[:len(after)] + bytes(max(0, len(after)-len(before)))
     result = bytearray(b'PATCH')
     i = 0
     while i < len(before):
@@ -56,7 +56,13 @@ def ips_diff(before, after):
             i += 1
         chunk = after[start:i]
         result += start.to_bytes(3, 'big') + len(chunk).to_bytes(2, 'big') + chunk
-    return result + b'EOF'
+    # Ensure expansion reaches the last byte even if the tail is zero-filled.
+    if len(after) > source_size:
+        result += (len(after)-1).to_bytes(3, 'big') + b'\x00\x01' + after[-1:]
+    result += b'EOF'
+    if len(after) < source_size:
+        result += len(after).to_bytes(3, 'big')
+    return result
 
 def build(original):
     rom = bytearray(original)
@@ -147,11 +153,15 @@ def main():
     ap.add_argument('input',type=Path,help='Existing Mega Man 3 Improvement 3.1 USA ROM')
     ap.add_argument('--improvement-patch', type=Path, help='Upstream USA IPS or its original ZIP; input must be clean USA ROM')
     ap.add_argument('--output',type=Path,required=True)
-    ap.add_argument('--patch',type=Path)
+    ap.add_argument('--patch',type=Path,help='Localization-only IPS, applied after Improvement')
+    ap.add_argument('--combined-patch',type=Path,help='Combined IPS for clean USA ROM; requires --improvement-patch')
     args=ap.parse_args()
     if args.input.resolve()==args.output.resolve():
         ap.error('Output must differ from input')
+    if args.combined_patch and not args.improvement_patch:
+        ap.error('--combined-patch requires a clean ROM and --improvement-patch')
     original=args.input.read_bytes()
+    source=original
     source_hash=hashlib.sha256(original).hexdigest()
     if args.improvement_patch:
         if len(original) != 393232 or original[:4] != b'NES\x1a' or zlib.crc32(original[16:]) != 0x603aaa57:
@@ -168,6 +178,9 @@ def main():
     if args.patch:
         args.patch.parent.mkdir(parents=True,exist_ok=True)
         args.patch.write_bytes(ips_diff(original,localized))
+    if args.combined_patch:
+        args.combined_patch.parent.mkdir(parents=True,exist_ok=True)
+        args.combined_patch.write_bytes(ips_diff(source,localized))
     print(json.dumps({'source_sha256':source_hash, 'improvement_sha256':hashlib.sha256(original).hexdigest(),
                       'output_sha256':hashlib.sha256(localized).hexdigest(),
                       'output':str(args.output)},ensure_ascii=False,indent=2))
