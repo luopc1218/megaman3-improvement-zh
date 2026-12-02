@@ -3,9 +3,44 @@
 import argparse
 import hashlib
 import json
+import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+def apply_ips(original, patch):
+    if patch[:5] != b'PATCH':
+        raise ValueError('Not an IPS patch')
+    result = bytearray(original)
+    pos = 5
+    while patch[pos:pos+3] != b'EOF':
+        if pos+5 > len(patch):
+            raise ValueError('Truncated IPS record')
+        offset = int.from_bytes(patch[pos:pos+3], 'big')
+        size = int.from_bytes(patch[pos+3:pos+5], 'big')
+        pos += 5
+        if size:
+            chunk = patch[pos:pos+size]
+            if len(chunk) != size:
+                raise ValueError('Truncated IPS data')
+            pos += size
+        else:
+            if pos+3 > len(patch):
+                raise ValueError('Truncated IPS RLE')
+            size = int.from_bytes(patch[pos:pos+2], 'big')
+            chunk = patch[pos+2:pos+3]*size
+            pos += 3
+        end = offset+len(chunk)
+        result.extend(bytes(max(0,end-len(result))))
+        result[offset:end] = chunk
+    pos += 3
+    if len(patch)-pos == 3:
+        size = int.from_bytes(patch[pos:], 'big')
+        result = result[:size]+bytes(max(0,size-len(result)))
+    elif pos != len(patch):
+        raise ValueError('Unexpected IPS trailing data')
+    return bytes(result)
 
 def ips_diff(before, after):
     if len(before) != len(after):
@@ -39,12 +74,21 @@ def build(original):
     # Fixed-bank trampoline area and spare CHR must really be unused.
     if any(rom[0x7ff38:0x7ff4c]) or any(rom[0x7ff8a:0x7ff9a]):
         raise ValueError('IRQ trampoline location is occupied')
-    for p in range(1,16):
+    for p in range(16):
         start=0x80010+(0xc0+2*p)*0x400
         if set(rom[start:start+0x800]) != {0xff}:
             raise ValueError(f'CHR space for page {p} is not free')
     pages = json.loads((ROOT/'assets/intro.zh-CN.json').read_text())
     glyphs = json.loads((ROOT/'assets/unifont-subset.json').read_text())
+    # Blank page font before the first script has been loaded.
+    rom[0xb0010:0xb0810] = bytes(0x800)
+    # $07FD is outside the intro's 93-byte VRAM command at $0780-$07DC.
+    # Latch X only when the new script is actually queued, rather than using
+    # $053F, which the engine advances before fading out the previous page.
+    if any(rom[0x3c230:0x3c237]):
+        raise ValueError('Text latch trampoline location is occupied')
+    rom[0x3c210:0x3c213] = bytes.fromhex('202082')
+    rom[0x3c230:0x3c237] = bytes.fromhex('8efd07bd3f8460')
     cursor = 0x3c490
     for page_s, lines in pages.items():
         page = int(page_s)
@@ -83,10 +127,10 @@ def build(original):
         rom[0x3c45f+page]=pointer>>8
         rom[cursor:cursor+len(script)]=script
         cursor+=len(script)
-    # Replace only intro IRQ font-bank selection. Page state is $053F.
+    # Replace intro IRQ font selection, using the latched visible page $07FD.
     # Font banks $C2/$C3 ... $DE/$DF live in otherwise-unused CHR space.
     # Original X-delay is retained; trampoline leaves game IRQ path untouched.
-    trampoline=bytes.fromhex('ad3f050a09c08d205109018d2151c61b4cacc4')
+    trampoline=bytes.fromhex('adfd070a09c08d205109018d2151c61b4cacc4')
     rom[0x7ff38:0x7ff38+len(trampoline)]=trampoline  # CPU $FF28
     rom[0x7c25c:0x7c25f]=bytes.fromhex('4c28ff')
     # The original intro can leave CHR state cached across frames. Ensure the
@@ -101,19 +145,30 @@ def build(original):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('input',type=Path,help='Existing Mega Man 3 Improvement 3.1 USA ROM')
+    ap.add_argument('--improvement-patch', type=Path, help='Upstream USA IPS or its original ZIP; input must be clean USA ROM')
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--patch',type=Path)
     args=ap.parse_args()
     if args.input.resolve()==args.output.resolve():
         ap.error('Output must differ from input')
     original=args.input.read_bytes()
+    source_hash=hashlib.sha256(original).hexdigest()
+    if args.improvement_patch:
+        if len(original) != 393232 or original[:4] != b'NES\x1a' or zlib.crc32(original[16:]) != 0x603aaa57:
+            ap.error('Upstream patch requires clean Mega Man 3 USA, payload CRC32 603AAA57')
+        if args.improvement_patch.suffix.lower()=='.zip':
+            with zipfile.ZipFile(args.improvement_patch) as archive:
+                patch=archive.read('Megaman3 Improvement.ips')
+        else:
+            patch=args.improvement_patch.read_bytes()
+        original=apply_ips(original,patch)
     localized=build(original)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_bytes(localized)
     if args.patch:
         args.patch.parent.mkdir(parents=True,exist_ok=True)
         args.patch.write_bytes(ips_diff(original,localized))
-    print(json.dumps({'input_sha256':hashlib.sha256(original).hexdigest(),
+    print(json.dumps({'source_sha256':source_hash, 'improvement_sha256':hashlib.sha256(original).hexdigest(),
                       'output_sha256':hashlib.sha256(localized).hexdigest(),
                       'output':str(args.output)},ensure_ascii=False,indent=2))
 if __name__=='__main__':main()
