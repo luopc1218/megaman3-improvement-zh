@@ -1,0 +1,9 @@
+*.nes
+*.unf
+*.unh
+*.sav
+*.srm
+*.state*
+__pycache__/
+.DS_Store
+local/
